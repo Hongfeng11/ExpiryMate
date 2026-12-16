@@ -1,6 +1,7 @@
 {
   "appId": "com.expirymate.app",
   "appName": "ExpiryMate",
+  "loggingBehavior": "none",
   "webDir": "dist",
   "server": {
     "androidScheme": "http"

@@ -1,8 +1,8 @@
 # ExpiryMate 数据库设计说明
 
 > 数据库：MySQL 8.0.16+（InnoDB，utf8mb4）  
-> 版本：1.2  
-> 适用范围：ExpiryMate 前后端分离 Web 第一阶段
+> 版本：1.3
+> 适用范围：ExpiryMate 网页与 Android 应用
 
 ## 文件用途与初始化
 
@@ -12,7 +12,7 @@
 mysql -u root -p < "E:\code\product\ExpiryMate\ExpiryMate-doc\ExpiryMate-database.sql"
 ```
 
-正式后端应将结构纳入 Flyway 迁移，例如 `backend/src/main/resources/db/migration/V1__initial_schema.sql`。后续变更通过新的迁移版本管理。
+运行中的后端使用 `backend/src/main/resources/db/migration` 下的 Flyway 迁移。已有项目重启后自动应用 V6，加入 Android 提醒设备表，无需再手动执行上面的初始化脚本。
 
 ## 实体关系
 
@@ -20,6 +20,7 @@ mysql -u root -p < "E:\code\product\ExpiryMate\ExpiryMate-doc\ExpiryMate-databas
 erDiagram
     USERS ||--o{ ITEMS : owns
     USERS ||--|| REMINDER_PREFERENCES : configures
+    USERS ||--o{ ANDROID_REMINDER_DEVICES : registers
     USERS ||--o{ NOTIFICATIONS : receives
     ITEMS o|--o{ NOTIFICATIONS : source_item
     USERS ||--o{ PUSH_SUBSCRIPTIONS : subscribes
@@ -38,6 +39,7 @@ erDiagram
 | `users` | 账号、密码哈希和用户时区 | `email_lower` 生成列实现忽略大小写唯一；密码只存哈希 |
 | `items` | 物品及日期信息 | `expires_on` 是最终有效到期日；包装日期、未开封保质期和开封后期限分别保存；支持软删除 |
 | `reminder_preferences` | 提醒开关、提前天数、时间和渠道 | 已提供偏好设置 API；JSON 数组由后端校验；站内提醒为基础渠道 |
+| `android_reminder_devices` | Android 手机绑定、时区及可选的 FCM 注册令牌 | 一台设备绑定一个账号。服务端仅保存设备密钥的 SHA-256 摘要。账号可以绑定多台设备，连续 90 天未同步的绑定过期 |
 | `notifications` | 站内通知与推送任务记录 | 用户、幂等键和渠道唯一，避免重复通知 |
 | `push_subscriptions` | Web Push 浏览器订阅 | 端点和密钥以应用层密文保存；加密密钥由数据库外部管理 |
 
@@ -59,6 +61,8 @@ erDiagram
 UUID 以 `CHAR(36)` 保存，便于 Java 和前端直接处理。数据量增大后，可评估使用 `BINARY(16)` 降低索引体积，但需统一约定 UUID 编解码方式。
 
 ## 索引设计
+
+- `android_reminder_devices` 用 `key_hash` 标识绑定。唯一的非空 `fcm_token` 对应一个云推送目标。`last_sent` 是 FCM 接受请求时的设备当地日期，不能证明手机已显示通知。`retry_after` 为下次可重试的 Unix 毫秒时间，`last_sync` 用于判断绑定是否过期。
 
 - `items(user_id, status, deleted_at, expires_on, id)` 支持活动物品和临期列表查询。
 - 分类、位置及用户物品名称索引支持筛选和查找；列表查询仍需按用户授权范围分页。

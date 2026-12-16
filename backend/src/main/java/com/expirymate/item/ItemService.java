@@ -32,7 +32,7 @@ public class ItemService {
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的排序字段");
         };
         Sort.Direction direction = "desc".equalsIgnoreCase(sortOrder) ? Sort.Direction.DESC : Sort.Direction.ASC;
-        var pageable = PageRequest.of(Math.max(0, page - 1), Math.min(Math.max(1, pageSize), 100), Sort.by(direction, property));
+        var pageable = PageRequest.of(Math.max(0, page - 1), Math.min(Math.max(1, pageSize), 100), Sort.by(direction, property, "id"));
         return items.searchItems(listId, status, blankToNull(category), blankToNull(location), blankToNull(keyword), pageable);
     }
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { createItem, isApiMode, listItems, removeItem, setActiveListId, updateItem } from './services/items'
 import { getReminderSettings, saveReminderSettings } from './services/reminders'
+import { onAndroid, usePhoneReminders } from './services/phoneReminders'
 import { currentUser, signOut } from './services/auth'
 import { acceptInvitation, createInvitation, createList, getLists } from './services/lists'
 import { recognizeProductImage } from './services/productRecognition'
@@ -10,6 +11,9 @@ import AuthView from './components/AuthView.vue'
 
 const items = ref([])
 const authUser = ref(null)
+const { device, busy: phoneBusy, message: phoneMessage, problem: phoneProblem, action: phoneAction,
+  readStatus, syncPhone, refreshPhone, resetPhone, dailyOpen, dailyRows, dailyLoading, dailyError,
+  openToday } = usePhoneReminders(authUser)
 const authReady = ref(false)
 const lists = ref([])
 const activeListId = ref('')
@@ -27,7 +31,6 @@ const showReminderSettings = ref(false)
 const loading = ref(true)
 const errorMessage = ref('')
 const sortDirection = ref('asc')
-const notificationRead = ref(false)
 const saving = ref(false)
 const editingId = ref(null)
 const form = ref(emptyForm())
@@ -152,6 +155,7 @@ const unreadNotifications = computed(() => currentAlerts.value.length)
 let itemRequestVersion = 0
 let catalogLoaded = false
 async function refresh({ reloadCatalog = false } = {}) {
+  if (reloadCatalog) refreshPhone()
   const requestVersion = ++itemRequestVersion
   loading.value = true
   errorMessage.value = ''
@@ -164,9 +168,10 @@ async function refresh({ reloadCatalog = false } = {}) {
       if (!isApiMode) { items.value = allItems; return }
     }
     if (requestVersion !== itemRequestVersion) return
-    items.value = isApiMode
+    const results = isApiMode && (search.value.trim() || categoryFilter.value !== '全部分类' || locationFilter.value !== '全部位置')
       ? await listItems({ q: search.value, category: categoryFilter.value, location: locationFilter.value })
       : catalogItems.value
+    if (requestVersion === itemRequestVersion) items.value = results
   } catch (error) {
     if (requestVersion === itemRequestVersion) { errorMessage.value = error.message || '暂时无法连接服务'; items.value = [] }
   } finally {
@@ -179,6 +184,9 @@ watch([search, categoryFilter, locationFilter], (_values, _oldValues, onCleanup)
   onCleanup(() => window.clearTimeout(timer))
 })
 async function openReminderSettings() {
+  showNotifications.value = false
+  phoneMessage.value = ''
+  readStatus()
   reminderError.value = ''
   reminderSaved.value = false
   recognitionError.value = ''
@@ -202,6 +210,7 @@ async function persistReminderSettings() {
     reminderSettings.value = await saveReminderSettings(reminderDraft.value)
     reminderDraft.value = { ...reminderSettings.value, remindBeforeDays: [...reminderSettings.value.remindBeforeDays] }
     reminderSaved.value = true
+    await syncPhone(false, !reminderSettings.value.enabled)
   } catch (error) { reminderError.value = error.message || '保存提醒设置失败' }
   finally { reminderSaving.value = false }
 }
@@ -433,6 +442,7 @@ function displayName(item) { return item.name || '未命名物品' }
 
 async function loadWorkspace(user, preferredListId = '') {
   authUser.value = user
+  refreshPhone()
   lists.value = await getLists()
   if (!lists.value.length) lists.value = [await createList('我的清单')]
   const storageKey = `expirymate.activeList.${user.id}`
@@ -443,7 +453,7 @@ async function loadWorkspace(user, preferredListId = '') {
   try { reminderSettings.value = await getReminderSettings() }
   catch (error) { errorMessage.value = error.message || '无法读取提醒设置' }
   catalogLoaded = false
-  await refresh({ reloadCatalog: true })
+  await refresh()
 }
 
 async function onAuthenticated(user) {
@@ -494,8 +504,22 @@ async function joinSharedList() {
   } catch (error) { errorMessage.value = error.message || '加入清单失败' }
 }
 
+async function openDueList(row) {
+  dailyOpen.value = false
+  showReminderSettings.value = showNotifications.value = false
+  activeListId.value = row.listId
+  await switchList()
+  selectedNav.value = 'items'
+  search.value = row.name
+}
+
 async function logout() {
+  try { await resetPhone() }
+  catch { errorMessage.value = '无法清理本机提醒，请重试退出。'; return }
   try { await signOut() } catch {}
+  showReminderSettings.value = showNotifications.value = false
+  itemRequestVersion++
+  catalogLoaded = false
   authUser.value = null
   lists.value = []
   activeListId.value = ''
@@ -562,7 +586,7 @@ onMounted(async () => {
         <div class="top-actions">
           <label class="global-search"><span>⌕</span><input v-model="search" placeholder="搜索物品、分类或位置" /><kbd>⌘ K</kbd></label>
           <button class="icon-button notification-button" aria-label="通知" @click="showNotifications=!showNotifications">♧<span v-if="unreadNotifications" class="notification-badge"></span></button>
-          <div class="top-avatar">林</div>
+          <button class="top-avatar settings-entry" title="提醒设置" aria-label="提醒设置" @click="openReminderSettings">⚙</button>
         </div>
         <div v-if="showNotifications" class="notification-popover">
           <div class="popover-title">需要关注 <span>{{ currentAlerts.length }} 件</span></div>
@@ -570,7 +594,8 @@ onMounted(async () => {
             <span class="mini-emoji">{{ item.emoji || '📦' }}</span><span><b>{{ displayName(item) }}</b><small>{{ stateLabel(item) }} · {{ dateLabel(item.expiresOn || item.expires_on) }}到期</small></span><span class="chevron">›</span>
           </button>
           <div v-if="!currentAlerts.length" class="popover-empty">目前没有待处理提醒</div>
-          <button class="popover-footer" @click="showExpiryList(); showNotifications=false">查看全部提醒 →</button>
+          <button v-if="onAndroid" class="popover-footer" @click="showNotifications=false; openToday()">所有清单 · 今日提醒 →</button>
+          <button v-else class="popover-footer" @click="showExpiryList(); showNotifications=false">查看全部提醒 →</button>
         </div>
       </header>
 
@@ -686,13 +711,45 @@ onMounted(async () => {
       <section class="item-modal reminder-settings-modal" role="dialog" aria-modal="true" aria-labelledby="reminder-settings-title" @click.stop>
         <header class="modal-header"><div><span class="modal-kicker">ExpiryMate</span><h2 id="reminder-settings-title">设置</h2><p>管理临期提醒偏好；AI 服务由后端统一配置。</p></div><button class="modal-close" aria-label="关闭" @click="showReminderSettings=false">×</button></header>
         <div class="settings-content">
-          <label class="settings-toggle"><span><strong>开启临期提醒</strong><small>关闭后，页面不再显示临期提醒</small></span><input v-model="reminderDraft.enabled" type="checkbox" /></label>
+          <label class="settings-toggle"><span><strong>开启临期提醒</strong><small>控制此账号的应用内提醒和手机通知</small></span><input v-model="reminderDraft.enabled" type="checkbox" /></label>
           <div class="settings-group"><strong>提前提醒</strong><small>到期前哪些天显示在提醒中心</small><div class="reminder-day-options"><button v-for="day in [14, 7, 3, 1, 0]" :key="day" type="button" :class="{ selected: reminderDraft.remindBeforeDays.includes(day) }" @click="toggleReminderDay(day)">{{ day === 0 ? '到期当天' : `提前 ${day} 天` }}</button></div></div>
-          <label class="settings-group reminder-time"><strong>每日检查时间</strong><small>提醒任务的预设时间</small><input v-model="reminderDraft.preferredTime" type="time" /></label>
-          <p class="settings-note">当前版本会在应用内显示提醒。浏览器推送和后台定时发送尚未接入。</p>
+          <label class="settings-group reminder-time"><strong>每日检查时间</strong><small>按手机所在时区执行，系统省电时可能延迟</small><input v-model="reminderDraft.preferredTime" type="time" /></label>
+          <section v-if="onAndroid" class="phone-settings">
+            <div class="phone-heading"><strong>本机通知</strong>
+              <span>{{ !device.bound ? '未开启' : !device.allowed ? '系统已拦截' : !device.enabled ? '已暂停' : device.cloud ? '本地提醒和云推送' : '本地提醒已开启' }}</span>
+            </div>
+            <p>所有清单合并为每日一条，有符合条件的物品才通知。离线时按上次同步的记录提醒。</p>
+            <p v-if="device.lastSync">上次同步 {{ new Date(device.lastSync).toLocaleString('zh-CN') }}</p>
+            <p v-if="!reminderSettings.enabled">账号提醒已关闭。开启上方开关并保存后，手机才会收到提醒。</p>
+            <div class="phone-controls">
+              <button v-if="!device.bound || !device.allowed" :disabled="phoneBusy || reminderSaving" @click="phoneAction('enable')">开启手机通知</button>
+              <button v-if="device.bound && device.allowed" :disabled="phoneBusy" @click="phoneAction('preview')">发送测试通知</button>
+              <button v-if="device.bound" :disabled="phoneBusy" @click="phoneAction('sync')">同步提醒</button>
+              <button v-if="!device.allowed" :disabled="phoneBusy" @click="phoneAction('settings')">系统通知设置</button>
+              <button v-if="device.bound" :disabled="phoneBusy" @click="phoneAction('disable')">关闭本机通知</button>
+            </div>
+            <p v-if="phoneBusy" role="status">正在更新通知状态…</p>
+            <p v-else-if="phoneProblem" class="form-error" role="alert">{{ phoneProblem }}</p>
+            <p v-else-if="phoneMessage" role="status">{{ phoneMessage }}</p>
+          </section>
+          <p v-else class="settings-note">网页内可查看当前清单提醒。需要系统通知时，请在 Android App 的设置中开启手机通知。</p>
           <div v-if="reminderError" class="form-error">{{ reminderError }}</div>
           <div v-if="reminderSaved" class="settings-success">提醒设置已保存</div>
-          <div class="modal-footer"><button type="button" class="secondary-button" @click="showReminderSettings=false">关闭</button><button type="button" class="primary-button" :disabled="reminderSaving" @click="persistReminderSettings">{{ reminderSaving ? '保存中…' : '保存设置' }}</button></div>
+          <div class="modal-footer"><button v-if="onAndroid" class="mobile-logout" :disabled="phoneBusy || reminderSaving" @click="logout">退出登录</button><button type="button" class="secondary-button" @click="showReminderSettings=false">关闭</button><button type="button" class="primary-button" :disabled="reminderSaving || phoneBusy" @click="persistReminderSettings">{{ reminderSaving ? '保存中…' : '保存设置' }}</button></div>
+        </div>
+      </section>
+    </div>
+    <div v-if="dailyOpen" class="modal-backdrop" @click.self="dailyOpen=false">
+      <section class="item-modal reminder-settings-modal" role="dialog" aria-modal="true" aria-labelledby="today-heading">
+        <header class="modal-header"><div><span class="modal-kicker">所有清单</span><h2 id="today-heading">今日提醒</h2><p>根据当前库存和提前提醒天数更新</p></div><button class="modal-close" aria-label="关闭" @click="dailyOpen=false">×</button></header>
+        <div class="settings-content daily-items">
+          <p v-if="dailyLoading">正在读取清单…</p>
+          <div v-else-if="dailyError" class="form-error">{{ dailyError }} <button class="text-link" @click="openToday">重试</button></div>
+          <p v-else-if="!dailyRows.length">今天没有需要提醒的物品。</p>
+          <button v-for="(row,index) in dailyRows" :key="index" class="daily-row" @click="openDueList(row)">
+            <span><strong>{{ row.name }}</strong><small>{{ row.listName }}</small></span>
+            <span>{{ daysLeft(row.expiresOn) === 0 ? '今日' : dateLabel(row.expiresOn) }}到期 ›</span>
+          </button>
         </div>
       </section>
     </div>

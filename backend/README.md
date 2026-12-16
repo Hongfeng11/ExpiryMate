@@ -40,8 +40,24 @@ mvn spring-boot:run
 
 物品列表支持组合使用 `category`、`location` 和 `q`（名称、分类、位置、备注关键词）筛选；响应字段使用 camelCase。有效到期日按包装到期日或生产日期加未开封保质期计算；录入开封日期及开封后期限后，取两种期限中较早的日期。
 
+## Android 临期通知
+
+更新 Maven 依赖并重启后端，Flyway 会执行 V6 并创建 `android_reminder_devices`。无需手工导入整个数据库脚本。手机登录后可在设置中启用本机通知。默认使用 Android 本地提醒，后台同步仅返回每日件数、开关、时间和云推送配置状态。账号会话过期后，查看物品明细需要重新登录。
+
+- 登录后通过 `POST /api/v1/reminder-devices` 绑定手机，设备随机生成 32 字节密钥。请勿记录 `X-Reminder-Key`、Cookie 或 FCM 令牌。
+- `POST /api/v1/reminder-devices/sync` 和 `POST /api/v1/reminder-devices/revoke` 使用设备密钥同步或解绑。90 天未同步的绑定自动失效。
+- `GET /api/v1/reminder-devices/today?zoneId=Asia%2FShanghai` 需要登录，按当前清单成员关系返回今日物品及所属清单。
+
+### 可选的 Firebase 云推送
+
+1. 在同一 Firebase 项目中启用 Cloud Messaging API，并按 [Android 说明](../frontend/README-android.md) 配置客户端。
+2. 在运行 Spring Boot 的环境中填写 `FCM_PROJECT_ID`。优先使用具备 FCM 发送权限的应用默认凭据。本地开发可把服务账号文件放在仓库外，让 `GOOGLE_APPLICATION_CREDENTIALS` 指向它的绝对路径。不要把服务账号文件复制到 Android 工程。
+3. 重启后端，在已安装对应客户端的手机上打开设置，点击“同步提醒”。有有效令牌且配置了项目 ID 时，后端约每分钟检查一次，按设备时区发送汇总。请求失败约 5 分钟后重试，已注销的令牌会被移除。项目 ID 留空时跳过推送任务。
+
+云端发送仅包含绑定摘要前缀、日期、时间和件数。客户端和服务器使用相同的 Firebase 项目，服务器需能访问 Google 的认证及 [FCM HTTP v1 接口](https://firebase.google.com/docs/cloud-messaging/send/v1-api)。手机的测试通知仅检查本机显示权限和通知渠道。
+
 ## 当前边界
 
-提醒偏好 API 已实现；后台定时生成通知、Web Push、成员管理（移除成员/转让所有权）和邀请邮件尚未实现。部署到公网前还应配置 HTTPS、安全的会话 Cookie、邮件验证和登录限流。
+已支持提醒偏好和 Android 每日临期通知。持久化站内通知历史、浏览器 Web Push、成员移除、所有权转让和邀请邮件尚未实现。部署到公网前还应配置 HTTPS、安全的会话 Cookie、邮件验证和登录限流。
 
 项目数据库定义以 `ExpiryMate-doc/ExpiryMate-database.sql` 为评审参考；运行时结构由 `src/main/resources/db/migration` 中 Flyway 迁移管理。V5 为旧用户创建默认清单，并将原有物品关联到对应清单。

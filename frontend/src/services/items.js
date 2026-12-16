@@ -56,8 +56,15 @@ export async function listItems(filters = {}) {
     if (filters.category && filters.category !== '全部分类') query.set('category', filters.category)
     if (filters.location && filters.location !== '全部位置') query.set('location', filters.location)
     if (filters.q?.trim()) query.set('q', filters.q.trim())
-    const data = await apiRequest(`${listPath()}?${query.toString()}`)
-    return data.items || data.data?.items || data.data || []
+    const path = listPath()
+    const rows = []
+    for (let page = 1; ; page++) {
+      query.set('page', String(page))
+      const data = await apiRequest(`${path}?${query.toString()}`)
+      const batch = data.items || data.data?.items || data.data || []
+      rows.push(...batch)
+      if (!batch.length || !data.total || rows.length >= data.total) return rows
+    }
   }
   const items = localItems()
   const q = filters.q?.trim().toLowerCase()

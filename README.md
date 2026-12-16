@@ -1,5 +1,7 @@
 # ExpiryMate 软件需求说明书
 
+> 本页保留第一阶段设计。实际开发以 [最新需求说明书](ExpiryMate-doc/ExpiryMate-SRS.md) 为准。Android 临期通知的安装、授权与云推送配置见 [手机端说明](frontend/README-android.md) 和 [后端说明](backend/README.md)。
+
 > 版本：1.1（Markdown 基线）  
 > 日期：2026-10-09  
 > 项目：ExpiryMate 物品保质期管理系统  

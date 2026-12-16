@@ -41,6 +41,9 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
+                        // These two endpoints authenticate the installation with its own random key.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST,
+                                "/api/v1/reminder-devices/sync", "/api/v1/reminder-devices/revoke").permitAll()
                         .requestMatchers("/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/me", "/actuator/health").permitAll()
                         .anyRequest().authenticated());
         return http.build();

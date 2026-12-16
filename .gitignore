@@ -13,6 +13,9 @@
 application-local.yml
 application-local.yaml
 application-local.properties
+google-services.json
+*firebase-adminsdk*.json
+*-service-account.json
 
 # 前端
 node_modules/

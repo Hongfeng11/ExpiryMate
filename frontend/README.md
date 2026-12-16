@@ -18,13 +18,13 @@ npm run preview
 
 ## 数据模式
 
-默认使用浏览器 `localStorage` 的演示数据，适合在后端尚未就绪时体验界面。需要接入独立后端时，复制 `.env.example` 为 `.env.local`，配置：
+网页默认使用当前主机的 8080 端口访问后端。需要指定其他地址时，可在本机的 `.env.local` 中设置 `VITE_API_BASE_URL`。
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8080
 ```
 
-API 模式当前约定使用 SRS 中的 `/api/v1/items` 查询、新建、更新和删除接口，并以浏览器同源或允许 credentials 的 CORS 配置承载会话。后端尚未建立；登录、权限、真实定时通知和 Web Push 需要后端配合完成。
+物品接口为 `/api/v1/lists/{listId}/items`。浏览器通过会话 Cookie 登录，跨域时后端需允许相应来源和凭据。Android 使用原生 HTTP 和设备绑定，支持系统临期通知。构建和启用步骤见 [Android 使用说明](README-android.md)。
 
 ## 主要目录
 
@@ -38,4 +38,4 @@ src/
 
 ## 说明
 
-演示模式的数据保存在当前浏览器。清除站点数据会清空演示内容。当前筛选为前端演示；API 模式的分页和后端错误结构需与实际服务契约联调。
+应用内提醒按当前清单展示。Android 的“今日提醒”汇总账号已加入的所有清单。浏览器 Web Push 暂未接入。
